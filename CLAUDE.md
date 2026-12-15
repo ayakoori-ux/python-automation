@@ -12,6 +12,7 @@
 python-automation/
 ├── scripts/        # 実行するスクリプト（1ファイル = 1タスク）
 ├── lib/            # スクリプト間で共有する関数
+├── config/         # スクリプトの入力設定（対象URL一覧など。git 管理する）
 ├── tests/          # pytest のテスト
 ├── data/           # 入出力データ（git 管理外）
 ├── requirements.txt

@@ -1,0 +1,6 @@
+{
+  "books.toscrape.com": {
+    "company": "サンプル書店",
+    "price_selector": "div.product_main p.price_color"
+  }
+}
