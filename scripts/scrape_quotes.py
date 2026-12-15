@@ -1,7 +1,9 @@
-"""quotes.toscrape.com/js から名言と著者を Playwright で取得し、Markdown とスクリーンショットに保存する。
+"""quotes.toscrape.com/js から名言と著者を Playwright で取得し、Markdown・Excel・スクリーンショットに保存する。
 
 - JavaScript で描画されるページのため、ブラウザで描画を待ってから取得する
 - 既定ではブラウザを画面に表示して実行する（--headless で非表示）
+- ブラウザは Windows 標準の Microsoft Edge を使う。Playwright が入れる Chromium は
+  Windows のスマート アプリ コントロールにブロックされることがあるため（--browser で変更可）
 - robots.txt を読み込み、禁止されたパスにはアクセスしない
 - リクエストの間に 1〜3 秒のランダムな待機を入れる
 - 接続エラーが起きたらログに出力して終了する
@@ -21,7 +23,13 @@ from urllib.robotparser import RobotFileParser
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
+# scripts/ から直接実行したときも lib/ を import できるようにする
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from lib.excel_report import Column, Sheet, save_workbook
+
 START_URL = "https://quotes.toscrape.com/js/"
 USER_AGENT = "python-automation-quote-scraper/1.0"
 TIMEOUT_MS = 15_000
@@ -120,11 +128,16 @@ def next_page_url(page: Page) -> str | None:
 
 
 def scrape(
-    start_url: str, max_pages: int | None, headless: bool, screenshot_path: Path
+    start_url: str,
+    max_pages: int | None,
+    headless: bool,
+    screenshot_path: Path,
+    browser_channel: str,
 ) -> list[Quote]:
     quotes: list[Quote] = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
+        channel = None if browser_channel == "chromium" else browser_channel
+        browser = p.chromium.launch(headless=headless, channel=channel)
         try:
             context = browser.new_context(user_agent=USER_AGENT)
             page = context.new_page()
@@ -168,6 +181,25 @@ def to_markdown(quotes: list[Quote], source_url: str, today: date) -> str:
     return "\n".join(lines) + "\n"
 
 
+def to_excel_sheet(quotes: list[Quote], source_url: str, today: date) -> Sheet:
+    authors = len({q.author for q in quotes})
+    return Sheet(
+        name="名言一覧",
+        title=f"名言一覧（{today.isoformat()}）",
+        notes=[
+            f"取得元: {source_url}",
+            f"件数: {len(quotes)} 件（著者 {authors} 人）",
+            "見出しの ▼ ボタンで著者ごとの絞り込みができます。",
+        ],
+        columns=[
+            Column("No.", width=6),
+            Column("名言", width=90, wrap=True),
+            Column("著者"),
+        ],
+        rows=[[i, q.text, q.author] for i, q in enumerate(quotes, start=1)],
+    )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -181,6 +213,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         help="取得する最大ページ数（既定: 全ページ）",
+    )
+    parser.add_argument(
+        "--browser",
+        choices=["msedge", "chrome", "chromium"],
+        default="msedge",
+        help="使うブラウザ（既定: msedge = Windows 標準の Edge）",
     )
     parser.add_argument(
         "--headless", action="store_true", help="ブラウザを表示せずに実行する"
@@ -203,9 +241,12 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     screenshot_path = args.output_dir / f"{stem}.png"
     markdown_path = args.output_dir / f"{stem}.md"
+    excel_path = args.output_dir / f"{stem}.xlsx"
 
     try:
-        quotes = scrape(START_URL, args.max_pages, args.headless, screenshot_path)
+        quotes = scrape(
+            START_URL, args.max_pages, args.headless, screenshot_path, args.browser
+        )
     except ScrapeError as e:
         logger.error("%s", e)
         sys.exit(1)
@@ -214,7 +255,10 @@ def main() -> None:
         sys.exit(1)
 
     markdown_path.write_text(to_markdown(quotes, START_URL, today), encoding="utf-8")
-    logger.info("%d 件を保存しました: %s", len(quotes), markdown_path)
+    save_workbook(excel_path, [to_excel_sheet(quotes, START_URL, today)])
+    logger.info(
+        "%d 件を保存しました: %s / %s", len(quotes), markdown_path, excel_path.name
+    )
 
 
 if __name__ == "__main__":

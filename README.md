@@ -6,11 +6,18 @@
 
 | スクリプト | やること | 結果の保存先 |
 | --- | --- | --- |
-| `scripts/scrape_books.py` | 練習用書籍サイト（books.toscrape.com）から書名・価格・在庫状況を集める | `data/books/books_YYYYMMDD.md` |
-| `scripts/scrape_quotes.py` | 練習用名言サイト（quotes.toscrape.com/js）から名言と著者を集め、画面を撮影する（Playwright） | `data/quotes/quotes_YYYYMMDD.md` / `.png` |
-| `scripts/price_watch.py` | 競合サイトの価格を調べて前回と比べ、レポートを Gmail で送る（週次用） | `data/price_watch/` |
+| `scripts/scrape_books.py` | 練習用書籍サイト（books.toscrape.com）から書名・価格・在庫状況を集める | `data/books/books_YYYYMMDD.md` / `.xlsx` |
+| `scripts/scrape_quotes.py` | 練習用名言サイト（quotes.toscrape.com/js）から名言と著者を集め、画面を撮影する（Playwright + Edge） | `data/quotes/quotes_YYYYMMDD.md` / `.xlsx` / `.png` |
+| `scripts/price_watch.py` | 競合サイトの価格を調べて前回と比べ、レポートを Gmail で送る（週次用） | `data/price_watch/reports/price_report_YYYYMMDD.md` / `.xlsx` |
 
 どのスクリプトも robots.txt を守り、アクセスの間に 1〜3 秒あけます。
+
+## 結果の見方
+
+結果は `data/` フォルダに保存されます（GitHub には上げません）。
+
+- **`.xlsx`（Excel）**: ダブルクリックで開けます。見出しの ▼ で並べ替え・絞り込みができます。価格比較では値上げが赤、値下げが青です。
+- **`.md`**: VSCode で開いて Ctrl+Shift+V を押すと表として表示されます。
 
 ## 準備（初回だけ）
 
@@ -18,7 +25,6 @@
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python -m playwright install chromium   # scrape_quotes.py を使う場合
 ```
 
 `Activate.ps1` で「スクリプトの実行が無効」と出る場合は、一度だけ次を実行します。
@@ -26,6 +32,9 @@ python -m playwright install chromium   # scrape_quotes.py を使う場合
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
+
+`scrape_quotes.py` は Windows 標準の Microsoft Edge を使います。Playwright 付属の Chromium は
+Windows のスマート アプリ コントロールにブロックされることがあるためです（`--browser chromium` で切り替え可）。
 
 ## 使い方
 

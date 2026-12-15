@@ -138,15 +138,21 @@ def test_build_report() -> None:
 def test_build_message_attaches_report(tmp_path: Path) -> None:
     report = tmp_path / "price_report_20261215.md"
     report.write_text("# レポート", encoding="utf-8")
+    excel = tmp_path / "price_report_20261215.xlsx"
+    excel.write_bytes(b"xlsx")
     settings = pw.MailSettings(
         "me@gmail.com", "secret", ["a@example.com", "b@example.com"]
     )
 
-    message = pw.build_message(settings, "件名", "# レポート", report)
+    message = pw.build_message(settings, "件名", "# レポート", [excel, report])
 
     assert message["To"] == "a@example.com, b@example.com"
     attachments = list(message.iter_attachments())
-    assert [a.get_filename() for a in attachments] == ["price_report_20261215.md"]
+    assert [a.get_filename() for a in attachments] == [
+        "price_report_20261215.xlsx",
+        "price_report_20261215.md",
+    ]
+    assert attachments[0].get_content_subtype().endswith("spreadsheetml.sheet")
 
 
 def test_load_mail_settings_reports_missing(monkeypatch: pytest.MonkeyPatch) -> None:

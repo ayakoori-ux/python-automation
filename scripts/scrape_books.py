@@ -1,4 +1,4 @@
-"""books.toscrape.com から書籍のタイトル・価格・在庫状況を取得し、Markdown に保存する。
+"""books.toscrape.com から書籍のタイトル・価格・在庫状況を取得し、Markdown と Excel に保存する。
 
 - robots.txt を読み込み、禁止されたパスにはアクセスしない
 - リクエストの間に 1〜3 秒のランダムな待機を入れる
@@ -20,6 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from lib.excel_report import Column, Sheet, save_workbook
 from lib.polite_http import FetchError, PoliteSession
 
 BASE_URL = "https://books.toscrape.com/"
@@ -102,6 +103,37 @@ def to_markdown(books: list[Book], source_url: str, today: date) -> str:
     return "\n".join(lines) + "\n"
 
 
+def price_value(price: str) -> float | str:
+    """'£51.77' → 51.77。数値にできなければ表示のまま返す。"""
+    try:
+        return float(price.lstrip("£").replace(",", ""))
+    except ValueError:
+        return price
+
+
+def to_excel_sheet(books: list[Book], source_url: str, today: date) -> Sheet:
+    in_stock = sum(1 for b in books if b.availability.lower() == "in stock")
+    return Sheet(
+        name="書籍一覧",
+        title=f"書籍一覧（{today.isoformat()}）",
+        notes=[
+            f"取得元: {source_url}",
+            f"件数: {len(books)} 冊（在庫あり {in_stock} 冊）",
+            "見出しの ▼ ボタンで価格順の並べ替えや絞り込みができます。",
+        ],
+        columns=[
+            Column("No.", width=6),
+            Column("タイトル", width=70),
+            Column("価格", width=10, number_format='"£"#,##0.00'),
+            Column("在庫状況", width=12),
+        ],
+        rows=[
+            [i, b.title, price_value(b.price), b.availability]
+            for i, b in enumerate(books, start=1)
+        ],
+    )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -137,9 +169,13 @@ def main() -> None:
 
     today = date.today()
     output_path = args.output_dir / f"books_{today.strftime('%Y%m%d')}.md"
+    excel_path = output_path.with_suffix(".xlsx")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(to_markdown(books, BASE_URL, today), encoding="utf-8")
-    logger.info("%d 冊を保存しました: %s", len(books), output_path)
+    save_workbook(excel_path, [to_excel_sheet(books, BASE_URL, today)])
+    logger.info(
+        "%d 冊を保存しました: %s / %s", len(books), output_path, excel_path.name
+    )
 
 
 if __name__ == "__main__":

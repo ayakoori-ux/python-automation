@@ -5,8 +5,8 @@
   - サイト設定 JSON（ドメインごとの会社名と、価格が載っている場所の CSS セレクタ）
 出力:
   - 価格の履歴 CSV:   <data-dir>/history/prices_YYYYMMDD.csv
-  - 比較レポート:     <data-dir>/reports/price_report_YYYYMMDD.md
-  - 上記レポートを Gmail で担当者に送信（--no-email で送信しない）
+  - 比較レポート:     <data-dir>/reports/price_report_YYYYMMDD.md と .xlsx（Excel）
+  - 上記レポートを Gmail で担当者に送信（Excel と Markdown を添付。--no-email で送信しない）
 
 取得に失敗した URL はスキップしてログに記録し、レポートにも一覧で載せる。
 """
@@ -34,6 +34,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from lib.excel_report import Column, Sheet, save_workbook
 from lib.polite_http import FetchError, PoliteSession
 
 USER_AGENT = "python-automation-price-watch/1.0"
@@ -275,6 +276,30 @@ def format_diff(
     return previous.price_text, f"{arrow} {abs(diff):,}", f"{rate:+.1f}%"
 
 
+def price_status(record: PriceRecord, previous: PreviousPrice | None) -> str:
+    if previous is None:
+        return "新規"
+    if record.price > previous.price:
+        return "値上げ"
+    if record.price < previous.price:
+        return "値下げ"
+    return "変化なし"
+
+
+def cheapest_keys(records: list[PriceRecord]) -> set[str]:
+    """同じ商品名を複数社が扱っている場合に、最安の会社の URL を返す。"""
+    cheapest: dict[str, Decimal] = {}
+    companies: dict[str, set[str]] = {}
+    for r in records:
+        cheapest[r.product] = min(cheapest.get(r.product, r.price), r.price)
+        companies.setdefault(r.product, set()).add(r.company)
+    return {
+        r.url
+        for r in records
+        if len(companies[r.product]) > 1 and r.price == cheapest[r.product]
+    }
+
+
 def build_report(
     records: list[PriceRecord],
     failures: list[Failure],
@@ -282,24 +307,11 @@ def build_report(
     today: date,
     previous_day: date | None,
 ) -> str:
-    up = down = same = new = 0
-    for r in records:
-        prev = previous.get(r.url)
-        if prev is None:
-            new += 1
-        elif r.price > prev.price:
-            up += 1
-        elif r.price < prev.price:
-            down += 1
-        else:
-            same += 1
-
-    # 同じ商品名を複数社が扱っている場合、最安の会社に印を付ける
-    cheapest: dict[str, Decimal] = {}
-    companies_per_product: dict[str, set[str]] = {}
-    for r in records:
-        cheapest[r.product] = min(cheapest.get(r.product, r.price), r.price)
-        companies_per_product.setdefault(r.product, set()).add(r.company)
+    statuses = [price_status(r, previous.get(r.url)) for r in records]
+    up, down, same, new = (
+        statuses.count(s) for s in ("値上げ", "値下げ", "変化なし", "新規")
+    )
+    cheapest = cheapest_keys(records)
 
     compared = previous_day.isoformat() if previous_day else "前回データなし（初回）"
     lines = [
@@ -324,10 +336,7 @@ def build_report(
         ]
         for r in sorted(by_category[category], key=lambda r: (r.product, r.price)):
             prev_text, diff_text, rate_text = format_diff(r.price, previous.get(r.url))
-            is_cheapest = (
-                len(companies_per_product[r.product]) > 1
-                and r.price == cheapest[r.product]
-            )
+            is_cheapest = r.url in cheapest
             lines.append(
                 f"| {escape_md(r.product)} | {escape_md(r.company)} | {escape_md(r.price_text)}"
                 f" | {escape_md(prev_text)} | {diff_text} | {rate_text} | {'◎' if is_cheapest else ''} |"
@@ -348,6 +357,92 @@ def build_report(
         lines.append("")
 
     return "\n".join(lines)
+
+
+STATUS_COLORS = {"値上げ": "C00000", "値下げ": "0070C0"}  # 値上げは赤、値下げは青
+
+
+def build_excel_sheets(
+    records: list[PriceRecord],
+    failures: list[Failure],
+    previous: dict[str, PreviousPrice],
+    today: date,
+    previous_day: date | None,
+) -> list[Sheet]:
+    """職場の担当者向けに、Excel で並べ替え・絞り込みできる表を作る。"""
+    cheapest = cheapest_keys(records)
+    has_decimals = any(r.price != r.price.to_integral_value() for r in records)
+    money = "#,##0.00" if has_decimals else "#,##0"
+
+    rows, colors = [], []
+    for r in sorted(records, key=lambda r: (r.category, r.product, r.price)):
+        prev = previous.get(r.url)
+        status = price_status(r, prev)
+        diff = r.price - prev.price if prev else None
+        rate = diff / prev.price if prev and prev.price else None
+        rows.append(
+            [
+                r.category,
+                r.product,
+                r.company,
+                float(r.price),
+                float(prev.price) if prev else None,
+                float(diff) if diff is not None else None,
+                float(rate) if rate is not None else None,
+                status,
+                "◎" if r.url in cheapest else "",
+                r.url,
+            ]
+        )
+        colors.append(STATUS_COLORS.get(status))
+
+    compared = previous_day.isoformat() if previous_day else "前回データなし（初回）"
+    statuses = [row[7] for row in rows]
+    summary = "／".join(
+        f"{s} {statuses.count(s)} 件" for s in ("値上げ", "値下げ", "変化なし", "新規")
+    )
+    sheets = [
+        Sheet(
+            name="価格比較",
+            title=f"競合価格比較レポート（{today.isoformat()}）",
+            notes=[
+                f"比較対象: {compared}",
+                f"取得: 成功 {len(records)} 件／失敗 {len(failures)} 件",
+                f"前回比: {summary}",
+                "見出しの ▼ ボタンで並べ替え・絞り込みができます。",
+                "値上げは赤、値下げは青で表示しています。",
+            ],
+            columns=[
+                Column("カテゴリ"),
+                Column("商品名"),
+                Column("会社"),
+                Column("今回価格", width=12, number_format=money),
+                Column("前回価格", width=12, number_format=money),
+                Column("差額", width=12, number_format=f"+{money};-{money};0"),
+                Column("変化率", width=10, number_format="+0.0%;-0.0%;0.0%"),
+                Column("前回比", width=10),
+                Column("最安", width=8),
+                Column("URL", width=50, link=True),
+            ],
+            rows=rows,
+            row_colors=colors,
+        )
+    ]
+    if failures:
+        sheets.append(
+            Sheet(
+                name="取得失敗",
+                title="価格を取得できなかった URL",
+                notes=["サイトの変更や URL の誤りが考えられます。確認してください。"],
+                columns=[
+                    Column("商品名"),
+                    Column("理由", width=60, wrap=True),
+                    Column("URL", width=50, link=True),
+                ],
+                rows=[[f.product, f.reason, f.url] for f in failures],
+            )
+        )
+    return sheets
 
 
 # ---------------------------------------------------------------- メール
@@ -383,20 +478,30 @@ def load_mail_settings() -> MailSettings:
     return MailSettings(sender, password, recipients)
 
 
+ATTACHMENT_TYPES = {
+    ".md": ("text", "markdown"),
+    ".xlsx": ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+}
+
+
 def build_message(
-    settings: MailSettings, subject: str, body: str, attachment: Path
+    settings: MailSettings, subject: str, body: str, attachments: list[Path]
 ) -> EmailMessage:
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = settings.sender
     message["To"] = ", ".join(settings.recipients)
     message.set_content(body)
-    message.add_attachment(
-        attachment.read_bytes(),
-        maintype="text",
-        subtype="markdown",
-        filename=attachment.name,
-    )
+    for attachment in attachments:
+        maintype, subtype = ATTACHMENT_TYPES.get(
+            attachment.suffix, ("application", "octet-stream")
+        )
+        message.add_attachment(
+            attachment.read_bytes(),
+            maintype=maintype,
+            subtype=subtype,
+            filename=attachment.name,
+        )
     return message
 
 
@@ -449,6 +554,7 @@ def main() -> None:
     report_path = (
         args.data_dir / "reports" / f"price_report_{today.strftime('%Y%m%d')}.md"
     )
+    excel_path = report_path.with_suffix(".xlsx")
 
     try:
         targets = load_targets(args.targets)
@@ -467,9 +573,14 @@ def main() -> None:
     report = build_report(records, failures, previous, today, previous_day)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report, encoding="utf-8")
+    save_workbook(
+        excel_path,
+        build_excel_sheets(records, failures, previous, today, previous_day),
+    )
     logger.info(
-        "レポートを保存しました: %s（成功 %d 件 / 失敗 %d 件）",
+        "レポートを保存しました: %s / %s（成功 %d 件 / 失敗 %d 件）",
         report_path,
+        excel_path.name,
         len(records),
         len(failures),
     )
@@ -480,7 +591,8 @@ def main() -> None:
     subject = f"【週次】競合価格比較レポート {today.isoformat()}"
     try:
         send_message(
-            mail_settings, build_message(mail_settings, subject, report, report_path)
+            mail_settings,
+            build_message(mail_settings, subject, report, [excel_path, report_path]),
         )
     except (smtplib.SMTPException, OSError) as e:
         logger.error("メール送信に失敗しました: %s", e)
