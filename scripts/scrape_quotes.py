@@ -21,6 +21,7 @@ from urllib.robotparser import RobotFileParser
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 START_URL = "https://quotes.toscrape.com/js/"
 USER_AGENT = "python-automation-quote-scraper/1.0"
 TIMEOUT_MS = 15_000
@@ -172,8 +173,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("data"),
-        help="Markdown とスクリーンショットの保存先フォルダ（既定: data）",
+        default=PROJECT_ROOT / "data" / "quotes",
+        help="Markdown とスクリーンショットの保存先フォルダ（既定: data/quotes）",
     )
     parser.add_argument(
         "--max-pages",

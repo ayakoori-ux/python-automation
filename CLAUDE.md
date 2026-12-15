@@ -14,8 +14,10 @@ python-automation/
 ├── lib/            # スクリプト間で共有する関数
 ├── config/         # スクリプトの入力設定（対象URL一覧など。git 管理する）
 ├── tests/          # pytest のテスト
-├── data/           # 入出力データ（git 管理外）
-├── requirements.txt
+├── data/           # 出力データ（git 管理外）。スクリプトごとにサブフォルダを分ける（data/books/ など）
+├── requirements.txt      # 実行に必要なパッケージ
+├── requirements-dev.txt  # 開発用（pytest, ruff）
+├── README.md             # 人間向けの説明（スクリプトを追加したら一覧を更新）
 └── CLAUDE.md
 ```
 
@@ -28,7 +30,7 @@ python-automation/
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 ## よく使うコマンド
@@ -45,6 +47,8 @@ ruff check . ; ruff format .        # Lint とフォーマット
 - 関数には型ヒントを付ける
 - 各スクリプトは `main()` 関数を持ち、`if __name__ == "__main__": main()` で起動する
 - 引数は `argparse` で受け取り、パスやファイル名をハードコードしない
+- 既定のパスは実行場所に左右されないよう `PROJECT_ROOT`（プロジェクト直下）を基準にする
+- 複数のスクリプトで使う処理は `lib/` にまとめる（例: robots.txt 確認と待機は `lib/polite_http.py`）
 - 出力は `print` ではなく `logging` を使う
 - ファイルの読み書きは `encoding="utf-8"` を明示する
 - コメントと docstring は日本語で書いてよい
